@@ -24,19 +24,29 @@ public class AIService {
     @Value("${shelfwise.ml-service.url:http://localhost:8000}")
     private String mlServiceUrl;
 
+    @Value("${shelfwise.ml-service.api-key:}")
+    private String mlApiKey;
+
     /**
      * Calls Python ML microservice for pricing/discount recommendation.
-     * Falls back to a rule-based heuristic if the ML service is unavailable.
+     * Uses a 30s timeout and 1 retry for Render cold starts, falling back to
+     * a rule-based heuristic if the ML service is unavailable.
      */
     public AIRecommendResponseDTO recommend(AIRecommendRequestDTO request) {
         try {
             return webClientBuilder.build()
                     .post()
                     .uri(mlServiceUrl + "/recommend")
+                    .headers(h -> {
+                        if (mlApiKey != null && !mlApiKey.isBlank()) {
+                            h.set("X-ML-API-Key", mlApiKey);
+                        }
+                    })
                     .bodyValue(request)
                     .retrieve()
                     .bodyToMono(AIRecommendResponseDTO.class)
-                    .timeout(Duration.ofSeconds(5))
+                    .timeout(Duration.ofSeconds(30))
+                    .retry(1)
                     .block();
         } catch (Exception ex) {
             log.warn("ML service unavailable ({}), using fallback heuristic.", ex.getMessage());

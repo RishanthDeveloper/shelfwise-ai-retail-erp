@@ -25,16 +25,25 @@ public class FraudService {
     @Value("${shelfwise.ml-service.url:http://localhost:8000}")
     private String mlServiceUrl;
 
+    @Value("${shelfwise.ml-service.api-key:}")
+    private String mlApiKey;
+
     public FraudDetectResponseDTO detectFraud(FraudDetectRequestDTO request) {
         FraudDetectResponseDTO response;
         try {
             response = webClientBuilder.build()
                     .post()
                     .uri(mlServiceUrl + "/fraud/detect")
+                    .headers(h -> {
+                        if (mlApiKey != null && !mlApiKey.isBlank()) {
+                            h.set("X-ML-API-Key", mlApiKey);
+                        }
+                    })
                     .bodyValue(request)
                     .retrieve()
                     .bodyToMono(FraudDetectResponseDTO.class)
-                    .timeout(Duration.ofSeconds(5))
+                    .timeout(Duration.ofSeconds(30))
+                    .retry(1)
                     .block();
         } catch (Exception ex) {
             log.warn("ML service unavailable for fraud detection, using heuristic fallback.");

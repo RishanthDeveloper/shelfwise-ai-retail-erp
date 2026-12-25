@@ -1,17 +1,19 @@
 """
-ShelfWise ML Microservice — FastAPI inference server
+ShelfWise ML Microservice — FastAPI inference server (pure NumPy DQN, no PyTorch runtime)
 Serves: DQN pricing, XGBoost demand forecast, Isolation Forest anomaly/fraud detection
 Called by the Java Spring Boot backend via REST.
 """
 
 from __future__ import annotations
-import os, logging
+import hmac
+import logging
+import os
 from pathlib import Path
 from typing import Optional
 
-import numpy as np
 import joblib
-from fastapi import FastAPI, HTTPException
+import numpy as np
+from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -22,8 +24,8 @@ log = logging.getLogger("shelfwise-ml")
 # ── App ───────────────────────────────────────────────────────────────────────
 app = FastAPI(
     title="ShelfWise ML Microservice",
-    description="DQN + XGBoost + Isolation Forest inference endpoints",
-    version="1.0.0",
+    description="DQN (NumPy) + XGBoost + Isolation Forest inference endpoints",
+    version="1.1.0",
 )
 
 app.add_middleware(
@@ -33,31 +35,47 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# ── Model paths ───────────────────────────────────────────────────────────────
+# ── Model paths & Auth ────────────────────────────────────────────────────────
 MODEL_DIR = Path(os.getenv("MODEL_DIR", "./models"))
+ML_API_KEY = os.getenv("ML_API_KEY", "").strip()
 
 # Lazy-loaded model singletons
-_dqn = None
+_dqn_weights: Optional[dict[str, np.ndarray]] = None
 _xgb = None
 _iso = None
 
 
+def verify_ml_api_key(x_ml_api_key: Optional[str] = Header(default=None, alias="X-ML-API-Key")) -> None:
+    if not ML_API_KEY:
+        return
+    if not x_ml_api_key or not hmac.compare_digest(x_ml_api_key, ML_API_KEY):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-ML-API-Key header",
+        )
+
+
+def predict_dqn_numpy(state: np.ndarray, weights: dict[str, np.ndarray]) -> np.ndarray:
+    """Pure NumPy forward pass matching QNetwork (10 -> 128 -> 128 -> 64 -> 4 with ReLU)."""
+    x = np.asarray(state, dtype=np.float32)
+    h1 = np.maximum(0.0, x @ weights["w0"].T + weights["b0"])
+    h2 = np.maximum(0.0, h1 @ weights["w3"].T + weights["b3"])
+    h3 = np.maximum(0.0, h2 @ weights["w6"].T + weights["b6"])
+    return h3 @ weights["w8"].T + weights["b8"]
+
+
 def load_models():
-    global _dqn, _xgb, _iso
+    global _dqn_weights, _xgb, _iso
     try:
-        from shelfwise_dqn_model import DQNAgent
-        dqn_path = MODEL_DIR / "dqn_model.pth"
-        if dqn_path.exists():
-            import torch
-            agent = DQNAgent(state_size=10, action_size=4)
-            agent.q_network.load_state_dict(torch.load(str(dqn_path), map_location="cpu"))
-            agent.q_network.eval()
-            _dqn = agent
-            log.info("DQN model loaded.")
+        npz_path = MODEL_DIR / "dqn_weights.npz"
+        if npz_path.exists():
+            with np.load(npz_path) as data:
+                _dqn_weights = {k: data[k].astype(np.float32) for k in data.files}
+            log.info("DQN NumPy weights loaded.")
         else:
-            log.warning("DQN model file not found — will use heuristic fallback.")
+            log.warning("DQN weights file not found — will use heuristic fallback.")
     except Exception as e:
-        log.warning(f"DQN load failed: {e}")
+        log.warning(f"DQN weights load failed: {e}")
 
     try:
         xgb_path = MODEL_DIR / "xgb_demand.pkl"
@@ -133,7 +151,6 @@ DISCOUNT_MAP = {"HOLD_PRICE": 0.0, "MILD_DISCOUNT": 0.10, "DISCOUNT": 0.25, "DEE
 def _build_state(req: RecommendRequest) -> np.ndarray:
     urgency = req.daysLeft / max(req.shelfLife, 1)
     stock_ratio = req.stock / max(req.demandRate * req.daysLeft, 1)
-    margin = (req.price - req.cost) / max(req.cost, 1)
     return np.array([
         req.daysLeft / 30,
         req.stock / 500,
@@ -184,24 +201,21 @@ def health():
     return {
         "status": "ok",
         "models": {
-            "dqn": _dqn is not None,
+            "dqn": _dqn_weights is not None,
             "xgboost": _xgb is not None,
             "isolation_forest": _iso is not None,
         }
     }
 
 
-@app.post("/recommend", response_model=RecommendResponse)
+@app.post("/recommend", response_model=RecommendResponse, dependencies=[Depends(verify_ml_api_key)])
 def recommend(req: RecommendRequest):
     try:
         state = _build_state(req)
 
-        # --- DQN inference ---
-        if _dqn is not None:
-            import torch
-            with torch.no_grad():
-                q_tensor = _dqn.q_network(torch.FloatTensor(state).unsqueeze(0))
-                q_vals = q_tensor.squeeze().tolist()
+        # --- Pure NumPy DQN inference ---
+        if _dqn_weights is not None:
+            q_vals = predict_dqn_numpy(state, _dqn_weights).tolist()
             action_idx = int(np.argmax(q_vals))
             action = ACTIONS[action_idx]
             discount = DISCOUNT_MAP[action]
@@ -247,7 +261,7 @@ def recommend(req: RecommendRequest):
         return _heuristic_recommend(req)
 
 
-@app.post("/fraud/detect", response_model=FraudResponse)
+@app.post("/fraud/detect", response_model=FraudResponse, dependencies=[Depends(verify_ml_api_key)])
 def detect_fraud(req: FraudRequest):
     try:
         ratio = req.amount / max(req.avgPurchaseValue, 1.0)
@@ -281,9 +295,10 @@ def detect_fraud(req: FraudRequest):
         )
     except Exception as e:
         log.error(f"Fraud detect error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Fraud detection inference failed")
 
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=False)
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=False)

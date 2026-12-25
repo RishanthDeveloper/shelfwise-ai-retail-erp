@@ -31,6 +31,7 @@ server:
 shelfwise:
   ml-service:
     url: ${ML_SERVICE_URL:http://localhost:8000}
+    api-key: ${ML_API_KEY:}
   jwt:
     secret: ${JWT_SECRET:dev-only-change-me-at-least-32-bytes-long-secret}
     expiration-ms: ${JWT_EXPIRATION_MS:3600000}

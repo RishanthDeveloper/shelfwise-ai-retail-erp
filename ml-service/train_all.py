@@ -134,6 +134,10 @@ try:
 
     torch.save(agent.q_network.state_dict(), MODEL_DIR / "dqn_model.pth")
     log.info("DQN saved → models/dqn_model.pth")
+
+    from export_dqn_weights import export_state_dict_to_npz
+    export_state_dict_to_npz(agent.q_network.state_dict(), MODEL_DIR / "dqn_weights.npz")
+    log.info("DQN NumPy weights exported → models/dqn_weights.npz")
 except ImportError:
     log.warning("PyTorch not installed — skipping DQN training.")
 
