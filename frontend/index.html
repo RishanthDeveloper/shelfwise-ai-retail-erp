@@ -189,12 +189,18 @@
       <button class="btn btn-ghost" id="logout-btn" style="padding:4px 8px;font-size:0.75rem;display:none" title="Sign Out" onclick="event.stopPropagation(); logoutUser()">🚪</button>
     </div>
     <div><span class="status-dot"></span><span id="api-status">API connecting…</span></div>
-    <div style="margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:.68rem;color:var(--text-500)">v1.0.0 · Java+Python</div>
+    <div style="margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:6px">
+      <span style="font-family:'JetBrains Mono',monospace;font-size:.68rem;color:var(--text-500)">v1.0.0 · Java+Python</span>
+      <span id="ml-status-badge" class="source-badge source-fallback" style="font-size:.64rem;padding:2px 7px">ML: standby</span>
+    </div>
   </div>
 </aside>
 
 <!-- ═══════════════════════════ MAIN ═══════════════════════════ -->
 <main id="main">
+  <div id="wakeup-banner" style="display:none;margin-bottom:16px;padding:10px 16px;border-radius:var(--radius-sm);background:rgba(99,102,241,0.14);border:1px solid rgba(129,140,248,0.35);color:var(--accent-light);font-size:0.84rem;backdrop-filter:blur(10px)">
+    ⏳ Waking up the server… Render free instances can take ~30s on cold start.
+  </div>
 
   <!-- ── DASHBOARD ── -->
   <section id="page-dashboard" class="page active">
@@ -447,11 +453,13 @@
 
 <div id="toast-container" style="position:fixed;top:20px;right:20px;z-index:2000;display:flex;flex-direction:column;gap:10px;max-width:360px"></div>
 
+<script type="module">window.__IS_DEV__ = import.meta.env.DEV;</script>
 <script>
 // ════════════════════════════════════════════════════════════════
-// CONFIG — Java API base URL
+// CONFIG — Java API base URL (proxied via Vite in dev, Vercel in prod)
 // ════════════════════════════════════════════════════════════════
-const API = 'http://localhost:8080/api';
+const API = '/api';
+let firstApiCallDone = false;
 
 // ── State ────────────────────────────────────────────────────────
 let categoryChartInstance = null;
@@ -477,23 +485,44 @@ function handleUnauthorized() {
   openAuthModal();
 }
 
+function updateMlBadge(modelSource) {
+  const badge = document.getElementById('ml-status-badge');
+  if (!badge) return;
+  const isLive = modelSource === 'dqn' || modelSource === 'isolation_forest';
+  badge.textContent = isLive ? 'ML: live' : 'ML: fallback';
+  badge.className = 'source-badge ' + (isLive ? 'source-live' : 'source-fallback');
+  badge.style.fontSize = '.64rem';
+  badge.style.padding = '2px 7px';
+}
+
 async function apiRequest(method, path, body) {
+  let wakeupTimer = null;
+  const banner = document.getElementById('wakeup-banner');
+  if (!firstApiCallDone && banner) {
+    wakeupTimer = setTimeout(() => { banner.style.display = 'block'; }, 3000);
+  }
   const opts = { method, headers: authHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {}) };
   if (body !== undefined) opts.body = JSON.stringify(body);
-  const r = await fetch(API + path, opts);
-  if (r.status === 401 && !path.startsWith('/auth/')) {
-    handleUnauthorized();
-    throw new Error('Session expired — please sign in');
+  try {
+    const r = await fetch(API + path, opts);
+    if (r.status === 401 && !path.startsWith('/auth/')) {
+      handleUnauthorized();
+      throw new Error('Session expired — please sign in');
+    }
+    if (!r.ok) {
+      let msg = `${method} ${path} → ${r.status}`;
+      try {
+        const errBody = await r.json();
+        if (errBody && errBody.message) msg = errBody.message;
+      } catch (_) {}
+      throw new Error(msg);
+    }
+    return r.json();
+  } finally {
+    firstApiCallDone = true;
+    if (wakeupTimer) clearTimeout(wakeupTimer);
+    if (banner) banner.style.display = 'none';
   }
-  if (!r.ok) {
-    let msg = `${method} ${path} → ${r.status}`;
-    try {
-      const errBody = await r.json();
-      if (errBody && errBody.message) msg = errBody.message;
-    } catch (_) {}
-    throw new Error(msg);
-  }
-  return r.json();
 }
 
 async function apiGet(path) {
@@ -552,13 +581,14 @@ async function loadDashboard() {
       container.innerHTML = '<p style="color:var(--text-300);font-size:.85rem">No active alerts 🎉</p>';
     }
   } catch (e) {
-    document.getElementById('api-status').textContent = 'API offline — fallback mode';
+    document.getElementById('api-status').textContent = 'API offline';
     console.warn('Dashboard load failed:', e);
-    // Fallback values
     ['kpi-total','kpi-expiry','kpi-lowstock','kpi-alerts'].forEach(id =>
       document.getElementById(id).textContent = '—');
     document.getElementById('kpi-invvalue').textContent = '—';
     document.getElementById('kpi-waste').textContent = '—';
+    document.getElementById('dashboard-alerts-list').innerHTML =
+      `<div style="color:var(--red);font-size:.85rem">⚠️ Could not load dashboard: ${e.message}</div>`;
   }
 }
 
@@ -681,10 +711,17 @@ async function runAdvisor() {
 
   try {
     const r = await apiPost('/ai/recommend', payload);
+    updateMlBadge(r.modelSource);
     renderAdvisorResult(r);
   } catch(e) {
-    console.warn('AI API failed, using local fallback:', e);
-    renderAdvisorResult(localFallback(payload));
+    if (window.__IS_DEV__) {
+      console.warn('AI API failed in dev, using local fallback:', e);
+      const fb = localFallback(payload);
+      updateMlBadge(fb.modelSource);
+      renderAdvisorResult(fb);
+    } else {
+      showToast('AI recommendation failed: ' + e.message, false);
+    }
   } finally {
     btn.disabled = false; btn.textContent = '⚡ Get AI Recommendation';
     spinner.style.display = 'none';
@@ -760,9 +797,10 @@ async function runFraud() {
   };
   try {
     const r = await apiPost('/fraud/detect', payload);
+    updateMlBadge(r.modelSource);
     renderFraudResult(r);
   } catch(e) {
-    console.warn('Fraud API failed:', e);
+    showToast('Fraud detection failed: ' + e.message, false);
   } finally {
     btn.disabled = false; btn.textContent = '🔍 Analyse Transaction';
   }
@@ -865,23 +903,27 @@ async function loadB2B() {
       <td><span class="badge badge-${statusColor[o.status]||'blue'}">${o.status}</span></td>
     </tr>`).join('');
   } catch(e) {
-    console.warn('B2B API load failed, using local fallback:', e);
-    const fallbackOrders = [
-      {orderReference:'B2B-2024-001',retailerName:'Metro Grocers',retailerSize:'LARGE',productName:'Organic Whole Milk 1L',quantityOrdered:500,totalValue:1060,discountApplied:0.15,status:'CONFIRMED'},
-      {orderReference:'B2B-2024-002',retailerName:'Corner Mart',retailerSize:'SMALL',productName:'Sourdough Bread',quantityOrdered:100,totalValue:280,discountApplied:0.15,status:'DELIVERED'},
-      {orderReference:'B2B-2024-003',retailerName:'SuperMart Chain',retailerSize:'ENTERPRISE',productName:'Orange Juice 1L',quantityOrdered:2000,totalValue:5100,discountApplied:0.15,status:'PENDING'},
-    ];
-    const statusColor = {PENDING:'amber',CONFIRMED:'blue',SHIPPED:'purple',DELIVERED:'green',CANCELLED:'red'};
-    tbody.innerHTML = fallbackOrders.map(o => `<tr>
-      <td style="font-family:'JetBrains Mono',monospace;font-size:.8rem">${o.orderReference}</td>
-      <td><strong>${o.retailerName}</strong></td>
-      <td><span class="badge badge-purple">${o.retailerSize}</span></td>
-      <td>${o.productName}</td>
-      <td>${o.quantityOrdered}</td>
-      <td>£${fmtNum(o.totalValue)}</td>
-      <td>${Math.round(o.discountApplied*100)}%</td>
-      <td><span class="badge badge-${statusColor[o.status]||'blue'}">${o.status} (offline fallback)</span></td>
-    </tr>`).join('');
+    if (window.__IS_DEV__) {
+      console.warn('B2B API load failed in dev, using local fallback:', e);
+      const fallbackOrders = [
+        {orderReference:'B2B-2024-001',retailerName:'Metro Grocers',retailerSize:'LARGE',productName:'Organic Whole Milk 1L',quantityOrdered:500,totalValue:1060,discountApplied:0.15,status:'CONFIRMED'},
+        {orderReference:'B2B-2024-002',retailerName:'Corner Mart',retailerSize:'SMALL',productName:'Sourdough Bread',quantityOrdered:100,totalValue:280,discountApplied:0.15,status:'DELIVERED'},
+        {orderReference:'B2B-2024-003',retailerName:'SuperMart Chain',retailerSize:'ENTERPRISE',productName:'Orange Juice 1L',quantityOrdered:2000,totalValue:5100,discountApplied:0.15,status:'PENDING'},
+      ];
+      const statusColor = {PENDING:'amber',CONFIRMED:'blue',SHIPPED:'purple',DELIVERED:'green',CANCELLED:'red'};
+      tbody.innerHTML = fallbackOrders.map(o => `<tr>
+        <td style="font-family:'JetBrains Mono',monospace;font-size:.8rem">${o.orderReference}</td>
+        <td><strong>${o.retailerName}</strong></td>
+        <td><span class="badge badge-purple">${o.retailerSize}</span></td>
+        <td>${o.productName}</td>
+        <td>${o.quantityOrdered}</td>
+        <td>£${fmtNum(o.totalValue)}</td>
+        <td>${Math.round(o.discountApplied*100)}%</td>
+        <td><span class="badge badge-${statusColor[o.status]||'blue'}">${o.status} (dev fallback)</span></td>
+      </tr>`).join('');
+    } else {
+      tbody.innerHTML = `<tr><td colspan="8" style="color:var(--red)">⚠️ Failed to load B2B orders: ${e.message}</td></tr>`;
+    }
   }
 }
 
@@ -1093,7 +1135,17 @@ async function handleUrlAuthParams() {
   }
 }
 
+async function checkBackendHealth() {
+  try {
+    const r = await fetch('/actuator/health');
+    if (r.ok) {
+      document.getElementById('api-status').textContent = 'API connected';
+    }
+  } catch (_) {}
+}
+
 updateSidebarUser();
+checkBackendHealth();
 handleUrlAuthParams();
 loadDashboard();
 </script>
