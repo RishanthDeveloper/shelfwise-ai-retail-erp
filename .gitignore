@@ -1,21 +1,27 @@
 ### Java / Maven ###
-backend-java/target/
+backend/target/
 *.class
 *.jar
 !.mvn/wrapper/maven-wrapper.jar
 .mvn/
 hs_err_pid*
 
+### Node / Frontend ###
+node_modules/
+frontend/dist/
+
 ### Python ###
-ml-service/__pycache__/
-ml-service/**/__pycache__/
-ml-service/.venv/
-ml-service/venv/
-ml-service/*.pkl
-ml-service/*.pth
-ml-service/models/*.pkl
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.pkl
+*.pth
+*.npz
+ml-service/models/
 ml-service/data/
-*.pyc
 
 ### IDE ###
 .idea/
@@ -26,6 +32,7 @@ ml-service/data/
 ### Env / secrets ###
 .env
 .env.local
+.env.*.local
 
 ### Logs ###
 *.log
