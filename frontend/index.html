@@ -404,18 +404,19 @@
     </div>
 
     <div id="auth-error" style="display:none;padding:10px 14px;background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.3);border-radius:var(--radius-sm);color:var(--red);font-size:0.82rem;margin-bottom:16px"></div>
+    <div id="auth-success" style="display:none;padding:10px 14px;background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.35);border-radius:var(--radius-sm);color:var(--green);font-size:0.82rem;margin-bottom:16px"></div>
 
     <form id="auth-form" onsubmit="handleAuthSubmit(event)">
       <div class="form-group" id="group-fullname" style="display:none">
         <label>Full Name</label>
         <input type="text" id="auth-fullname" placeholder="e.g. Sarah Jenkins"/>
       </div>
-      <div class="form-group">
+      <div class="form-group" id="group-identifier">
         <label id="label-identifier">Email or Username</label>
         <input type="text" id="auth-identifier" placeholder="e.g. manager@shelfwise.ai" required/>
       </div>
-      <div class="form-group">
-        <label>Password</label>
+      <div class="form-group" id="group-password">
+        <label id="label-password">Password</label>
         <div style="position:relative">
           <input type="password" id="auth-password" placeholder="••••••••" required/>
           <span style="position:absolute;right:12px;top:50%;transform:translateY(-50%);cursor:pointer;opacity:0.6;font-size:0.9rem" onclick="togglePasswordVisibility()">👁️</span>
@@ -425,9 +426,6 @@
         <label>Role</label>
         <select id="auth-role">
           <option value="STORE_MANAGER">Store Manager</option>
-          <option value="AI_ANALYST">AI Specialist</option>
-          <option value="ADMIN">System Admin</option>
-          <option value="INVENTORY_CLERK">Inventory Clerk</option>
         </select>
       </div>
 
@@ -436,11 +434,18 @@
       </button>
     </form>
 
-    <div style="text-align:center;margin-top:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:0.78rem">
+      <a href="#" style="color:var(--accent-light);text-decoration:none" onclick="event.preventDefault();switchAuthTab('forgot')">Forgot password?</a>
+      <a href="#" style="color:var(--text-300);text-decoration:none" onclick="event.preventDefault();switchAuthTab('resend')">Resend verification</a>
+    </div>
+
+    <div style="text-align:center;margin-top:12px">
       <button class="btn btn-ghost" style="font-size:0.78rem" onclick="closeAuthModal()">Continue as Guest / Demo Mode</button>
     </div>
   </div>
 </div>
+
+<div id="toast-container" style="position:fixed;top:20px;right:20px;z-index:2000;display:flex;flex-direction:column;gap:10px;max-width:360px"></div>
 
 <script>
 // ════════════════════════════════════════════════════════════════
@@ -884,25 +889,59 @@ async function loadB2B() {
 // AUTHENTICATION & USER MANAGEMENT
 // ════════════════════════════════════════════════════════════════
 let authMode = 'login';
+let resetToken = null;
 let authToken = sessionStorage.getItem('shelfwise_token') || null;
 let currentUser = JSON.parse(sessionStorage.getItem('shelfwise_user') || 'null');
 
+function showToast(msg, isSuccess = true) {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.style.cssText = `padding:12px 16px;border-radius:10px;backdrop-filter:blur(12px);font-size:0.84rem;box-shadow:0 8px 32px rgba(0,0,0,0.45);border:1px solid ${isSuccess ? 'rgba(16,185,129,0.4)' : 'rgba(239,68,68,0.4)'};background:${isSuccess ? 'rgba(16,185,129,0.18)' : 'rgba(239,68,68,0.18)'};color:var(--text-100);`;
+  el.textContent = (isSuccess ? '✅ ' : '⚠️ ') + msg;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 5000);
+}
+
 function openAuthModal() {
   document.getElementById('auth-overlay').classList.add('active');
-  hideAuthError();
+  hideAuthMessages();
 }
 function closeAuthModal() {
   document.getElementById('auth-overlay').classList.remove('active');
 }
 function switchAuthTab(mode) {
   authMode = mode;
-  hideAuthError();
+  hideAuthMessages();
   document.getElementById('tab-login').classList.toggle('active', mode === 'login');
   document.getElementById('tab-register').classList.toggle('active', mode === 'register');
   document.getElementById('group-fullname').style.display = mode === 'register' ? 'block' : 'none';
+  document.getElementById('group-identifier').style.display = mode === 'reset' ? 'none' : 'block';
+  document.getElementById('group-password').style.display = (mode === 'forgot' || mode === 'resend') ? 'none' : 'block';
   document.getElementById('group-role').style.display = 'none';
-  document.getElementById('label-identifier').textContent = mode === 'register' ? 'Email Address' : 'Email or Username';
-  document.getElementById('auth-btn-submit').textContent = mode === 'register' ? '✨ Create Account' : '🔓 Sign In';
+
+  const idInput = document.getElementById('auth-identifier');
+  const pwdInput = document.getElementById('auth-password');
+  idInput.required = mode !== 'reset';
+  pwdInput.required = (mode === 'login' || mode === 'register' || mode === 'reset');
+
+  if (mode === 'register') {
+    document.getElementById('label-identifier').textContent = 'Email Address';
+    document.getElementById('label-password').textContent = 'Password';
+    document.getElementById('auth-btn-submit').textContent = '✨ Create Account';
+  } else if (mode === 'forgot') {
+    document.getElementById('label-identifier').textContent = 'Account Email';
+    document.getElementById('auth-btn-submit').textContent = '📧 Send Reset Link';
+  } else if (mode === 'resend') {
+    document.getElementById('label-identifier').textContent = 'Account Email';
+    document.getElementById('auth-btn-submit').textContent = '📨 Resend Verification';
+  } else if (mode === 'reset') {
+    document.getElementById('label-password').textContent = 'New Password';
+    document.getElementById('auth-btn-submit').textContent = '🔑 Update Password';
+  } else {
+    document.getElementById('label-identifier').textContent = 'Email or Username';
+    document.getElementById('label-password').textContent = 'Password';
+    document.getElementById('auth-btn-submit').textContent = '🔓 Sign In';
+  }
 }
 function togglePasswordVisibility() {
   const pwd = document.getElementById('auth-password');
@@ -912,9 +951,17 @@ function showAuthError(msg) {
   const box = document.getElementById('auth-error');
   box.textContent = '⚠️ ' + msg;
   box.style.display = 'block';
+  document.getElementById('auth-success').style.display = 'none';
 }
-function hideAuthError() {
+function showAuthSuccess(msg) {
+  const box = document.getElementById('auth-success');
+  box.textContent = '✅ ' + msg;
+  box.style.display = 'block';
   document.getElementById('auth-error').style.display = 'none';
+}
+function hideAuthMessages() {
+  document.getElementById('auth-error').style.display = 'none';
+  document.getElementById('auth-success').style.display = 'none';
 }
 function quickLogin(email, password) {
   document.getElementById('auth-identifier').value = email;
@@ -925,41 +972,68 @@ function quickLogin(email, password) {
 
 async function handleAuthSubmit(e) {
   e.preventDefault();
-  hideAuthError();
+  hideAuthMessages();
   const btn = document.getElementById('auth-btn-submit');
   btn.disabled = true;
-  btn.textContent = '⏳ Authenticating…';
+  btn.textContent = '⏳ Please wait…';
 
   const identifier = document.getElementById('auth-identifier').value.trim();
   const password = document.getElementById('auth-password').value;
 
   try {
-    let response;
     if (authMode === 'login') {
-      response = await apiPost('/auth/login', { identifier, password });
-    } else {
-      const fullName = document.getElementById('auth-fullname').value.trim();
-      response = await apiPost('/auth/register', { username: identifier.split('@')[0], email: identifier, password, fullName });
-    }
-
-    if (response && response.success) {
-      if (response.token) {
-        authToken = response.token;
-        sessionStorage.setItem('shelfwise_token', authToken);
+      const response = await apiPost('/auth/login', { identifier, password });
+      if (response && response.success) {
+        if (response.token) {
+          authToken = response.token;
+          sessionStorage.setItem('shelfwise_token', authToken);
+        }
+        currentUser = response;
+        sessionStorage.setItem('shelfwise_user', JSON.stringify(currentUser));
+        updateSidebarUser();
+        closeAuthModal();
+        loadDashboard();
+      } else {
+        showAuthError((response && response.message) || 'Authentication failed');
       }
-      currentUser = response;
-      sessionStorage.setItem('shelfwise_user', JSON.stringify(currentUser));
-      updateSidebarUser();
-      closeAuthModal();
-      loadDashboard();
-    } else {
-      showAuthError((response && response.message) || 'Authentication failed');
+    } else if (authMode === 'register') {
+      const fullName = document.getElementById('auth-fullname').value.trim();
+      const response = await apiPost('/auth/register', { username: identifier.split('@')[0], email: identifier, password, fullName });
+      if (response && response.success) {
+        showAuthSuccess(response.message || 'Check your email to verify your account.');
+        switchAuthTab('login');
+        showAuthSuccess(response.message || 'Check your email to verify your account.');
+      } else {
+        showAuthError((response && response.message) || 'Registration failed');
+      }
+    } else if (authMode === 'forgot') {
+      const response = await apiPost('/auth/forgot-password', { email: identifier });
+      showAuthSuccess(response.message || 'If an account exists, a reset link has been sent.');
+    } else if (authMode === 'resend') {
+      const response = await apiPost('/auth/resend-verification', { email: identifier });
+      showAuthSuccess(response.message || 'Verification link sent if account is unverified.');
+    } else if (authMode === 'reset') {
+      const response = await apiPost('/auth/reset-password', { token: resetToken, newPassword: password });
+      if (response && response.success) {
+        resetToken = null;
+        switchAuthTab('login');
+        showAuthSuccess(response.message || 'Password updated. You can now sign in.');
+      } else {
+        showAuthError((response && response.message) || 'Password reset failed');
+      }
     }
   } catch(err) {
-    showAuthError(err.message || 'Authentication failed');
+    showAuthError(err.message || 'Request failed');
   } finally {
     btn.disabled = false;
-    btn.textContent = authMode === 'register' ? '✨ Create Account' : '🔓 Sign In';
+    const labels = {
+      login: '🔓 Sign In',
+      register: '✨ Create Account',
+      forgot: '📧 Send Reset Link',
+      resend: '📨 Resend Verification',
+      reset: '🔑 Update Password'
+    };
+    btn.textContent = labels[authMode] || '🔓 Sign In';
   }
 }
 
@@ -996,7 +1070,31 @@ function updateSidebarUser() {
 }
 
 // ── Boot ─────────────────────────────────────────────────────────
+async function handleUrlAuthParams() {
+  const params = new URLSearchParams(window.location.search);
+  const verifyToken = params.get('verify');
+  const rstToken = params.get('reset');
+
+  if (verifyToken) {
+    window.history.replaceState({}, '', window.location.pathname);
+    try {
+      const res = await apiGet('/auth/verify?token=' + encodeURIComponent(verifyToken));
+      showToast(res.message || 'Email verified successfully!', true);
+      openAuthModal();
+      showAuthSuccess(res.message || 'Email verified! You can now sign in.');
+    } catch (e) {
+      showToast(e.message || 'Email verification failed', false);
+    }
+  } else if (rstToken) {
+    window.history.replaceState({}, '', window.location.pathname);
+    resetToken = rstToken;
+    openAuthModal();
+    switchAuthTab('reset');
+  }
+}
+
 updateSidebarUser();
+handleUrlAuthParams();
 loadDashboard();
 </script>
 </body>
