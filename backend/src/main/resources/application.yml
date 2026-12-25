@@ -10,37 +10,39 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     show-sql: false
     properties:
       hibernate:
-        dialect: org.hibernate.dialect.PostgreSQLDialect
         format_sql: true
-    defer-datasource-initialization: true
 
   sql:
     init:
-      mode: always
+      mode: never
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
 
 server:
-  port: 8080
+  port: ${PORT:8080}
 
 # Python ML microservice URL
 shelfwise:
   ml-service:
     url: ${ML_SERVICE_URL:http://localhost:8000}
 
-# Actuator health
+# Actuator health & info only
 management:
   endpoints:
     web:
       exposure:
-        include: health, info, metrics
+        include: health,info
   endpoint:
     health:
-      show-details: always
+      show-details: when-authorized
 
-# Swagger UI
+# Swagger UI (disabled in prod)
 springdoc:
   api-docs:
     path: /api-docs

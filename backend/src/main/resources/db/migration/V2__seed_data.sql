@@ -1,6 +1,5 @@
 -- ============================================================
--- ShelfWise ERP - Seed Data
--- Runs after Hibernate creates schema (defer-datasource-initialization: true)
+-- ShelfWise ERP - Idempotent Seed Data
 -- ============================================================
 
 INSERT INTO products (sku, name, category, price, cost, stock_qty, reorder_point,
@@ -28,7 +27,6 @@ SELECT * FROM (VALUES
        supplier_name,lead_time_days,created_at,updated_at)
 WHERE NOT EXISTS (SELECT 1 FROM products WHERE sku = v.sku);
 
--- Seed a few sample B2B orders
 INSERT INTO b2b_orders (order_reference, retailer_name, retailer_size, product_id,
                         product_name, quantity_ordered, unit_price, discount_applied,
                         total_value, payment_terms, status, created_at)
@@ -41,7 +39,6 @@ SELECT * FROM (VALUES
        quantity_ordered,unit_price,discount_applied,total_value,payment_terms,status,created_at)
 WHERE NOT EXISTS (SELECT 1 FROM b2b_orders WHERE order_reference = v.order_reference);
 
--- Seed default demo users
 INSERT INTO users (username, email, password, full_name, role, avatar_url, created_at)
 SELECT * FROM (VALUES
   ('admin','admin@shelfwise.ai','admin123','System Administrator','ADMIN','https://api.dicebear.com/7.x/avataaars/svg?seed=admin',NOW()),
@@ -50,4 +47,3 @@ SELECT * FROM (VALUES
   ('clerk','clerk@shelfwise.ai','clerk123','Marcus Chen','INVENTORY_CLERK','https://api.dicebear.com/7.x/avataaars/svg?seed=marcus',NOW())
 ) AS v(username,email,password,full_name,role,avatar_url,created_at)
 WHERE NOT EXISTS (SELECT 1 FROM users WHERE username = v.username);
-
