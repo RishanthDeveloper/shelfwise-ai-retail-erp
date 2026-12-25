@@ -16,7 +16,6 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/fraud")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @Tag(name = "Fraud Detection", description = "Isolation Forest + XGBoost fraud detection")
 public class FraudController {
 

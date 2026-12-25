@@ -455,18 +455,50 @@ let revenueChartInstance  = null;
 let wasteChartInstance    = null;
 
 // ── API helpers ──────────────────────────────────────────────────
-async function apiGet(path) {
-  const r = await fetch(API + path);
-  if (!r.ok) throw new Error(`GET ${path} → ${r.status}`);
+function authHeaders(extra = {}) {
+  const headers = { ...extra };
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
+  return headers;
+}
+
+function handleUnauthorized() {
+  authToken = null;
+  currentUser = null;
+  sessionStorage.removeItem('shelfwise_token');
+  sessionStorage.removeItem('shelfwise_user');
+  updateSidebarUser();
+  openAuthModal();
+}
+
+async function apiRequest(method, path, body) {
+  const opts = { method, headers: authHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {}) };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  const r = await fetch(API + path, opts);
+  if (r.status === 401 && !path.startsWith('/auth/')) {
+    handleUnauthorized();
+    throw new Error('Session expired — please sign in');
+  }
+  if (!r.ok) {
+    let msg = `${method} ${path} → ${r.status}`;
+    try {
+      const errBody = await r.json();
+      if (errBody && errBody.message) msg = errBody.message;
+    } catch (_) {}
+    throw new Error(msg);
+  }
   return r.json();
 }
+
+async function apiGet(path) {
+  return apiRequest('GET', path);
+}
 async function apiPost(path, body) {
-  const r = await fetch(API + path, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-  if (!r.ok) throw new Error(`POST ${path} → ${r.status}`);
-  return r.json();
+  return apiRequest('POST', path, body);
+}
+async function apiPatch(path, body) {
+  return apiRequest('PATCH', path, body);
 }
 
 // ── Navigation ───────────────────────────────────────────────────
@@ -577,7 +609,7 @@ async function loadAlerts() {
 
 async function resolveAlert(id) {
   try {
-    await fetch(`${API}/alerts/${id}/resolve`, { method: 'PATCH' });
+    await apiPatch(`/alerts/${id}/resolve`);
     document.getElementById('alert-' + id).style.opacity = '0.3';
     setTimeout(() => loadAlerts(), 600);
   } catch(e) { console.warn('Resolve failed', e); }
@@ -852,7 +884,8 @@ async function loadB2B() {
 // AUTHENTICATION & USER MANAGEMENT
 // ════════════════════════════════════════════════════════════════
 let authMode = 'login';
-let currentUser = JSON.parse(localStorage.getItem('shelfwise_user') || 'null');
+let authToken = sessionStorage.getItem('shelfwise_token') || null;
+let currentUser = JSON.parse(sessionStorage.getItem('shelfwise_user') || 'null');
 
 function openAuthModal() {
   document.getElementById('auth-overlay').classList.add('active');
@@ -867,7 +900,7 @@ function switchAuthTab(mode) {
   document.getElementById('tab-login').classList.toggle('active', mode === 'login');
   document.getElementById('tab-register').classList.toggle('active', mode === 'register');
   document.getElementById('group-fullname').style.display = mode === 'register' ? 'block' : 'none';
-  document.getElementById('group-role').style.display = mode === 'register' ? 'block' : 'none';
+  document.getElementById('group-role').style.display = 'none';
   document.getElementById('label-identifier').textContent = mode === 'register' ? 'Email Address' : 'Email or Username';
   document.getElementById('auth-btn-submit').textContent = mode === 'register' ? '✨ Create Account' : '🔓 Sign In';
 }
@@ -906,35 +939,24 @@ async function handleAuthSubmit(e) {
       response = await apiPost('/auth/login', { identifier, password });
     } else {
       const fullName = document.getElementById('auth-fullname').value.trim();
-      const role = document.getElementById('auth-role').value;
-      response = await apiPost('/auth/register', { username: identifier.split('@')[0], email: identifier, password, fullName, role });
+      response = await apiPost('/auth/register', { username: identifier.split('@')[0], email: identifier, password, fullName });
     }
 
     if (response && response.success) {
+      if (response.token) {
+        authToken = response.token;
+        sessionStorage.setItem('shelfwise_token', authToken);
+      }
       currentUser = response;
-      localStorage.setItem('shelfwise_user', JSON.stringify(currentUser));
+      sessionStorage.setItem('shelfwise_user', JSON.stringify(currentUser));
       updateSidebarUser();
       closeAuthModal();
+      loadDashboard();
     } else {
       showAuthError((response && response.message) || 'Authentication failed');
     }
   } catch(err) {
-    console.warn('Backend auth offline, using local session mode:', err);
-    // Offline / Demo fallback user creation
-    const roleMap = { 'admin@shelfwise.ai':'ADMIN', 'analyst@shelfwise.ai':'AI_ANALYST' };
-    const role = roleMap[identifier] || 'STORE_MANAGER';
-    const nameMap = { 'admin@shelfwise.ai':'System Administrator', 'analyst@shelfwise.ai':'Alex Rivera', 'manager@shelfwise.ai':'Sarah Jenkins' };
-    currentUser = {
-      userId: 99,
-      username: identifier.split('@')[0],
-      email: identifier,
-      fullName: nameMap[identifier] || (identifier.split('@')[0].toUpperCase()),
-      role: role,
-      avatarUrl: `https://api.dicebear.com/7.x/avataaars/svg?seed=${identifier}`
-    };
-    localStorage.setItem('shelfwise_user', JSON.stringify(currentUser));
-    updateSidebarUser();
-    closeAuthModal();
+    showAuthError(err.message || 'Authentication failed');
   } finally {
     btn.disabled = false;
     btn.textContent = authMode === 'register' ? '✨ Create Account' : '🔓 Sign In';
@@ -942,8 +964,10 @@ async function handleAuthSubmit(e) {
 }
 
 function logoutUser() {
+  authToken = null;
   currentUser = null;
-  localStorage.removeItem('shelfwise_user');
+  sessionStorage.removeItem('shelfwise_token');
+  sessionStorage.removeItem('shelfwise_user');
   updateSidebarUser();
   openAuthModal();
 }

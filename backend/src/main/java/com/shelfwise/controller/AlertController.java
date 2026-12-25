@@ -13,7 +13,6 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/alerts")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @Tag(name = "Alerts", description = "ERP alert management")
 public class AlertController {
 

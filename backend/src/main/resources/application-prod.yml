@@ -35,3 +35,7 @@ springdoc:
     enabled: false
   swagger-ui:
     enabled: false
+
+shelfwise:
+  jwt:
+    secret: ${JWT_SECRET}

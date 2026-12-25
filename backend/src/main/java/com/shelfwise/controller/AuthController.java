@@ -3,7 +3,8 @@ package com.shelfwise.controller;
 import com.shelfwise.dto.LoginRequestDTO;
 import com.shelfwise.dto.LoginResponseDTO;
 import com.shelfwise.dto.RegisterRequestDTO;
-import com.shelfwise.model.User;
+import com.shelfwise.dto.RoleUpdateRequestDTO;
+import com.shelfwise.dto.UserProfileDTO;
 import com.shelfwise.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -11,19 +12,20 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @Tag(name = "Authentication", description = "User login, registration, and identity endpoints")
 public class AuthController {
 
     private final AuthService authService;
 
     @PostMapping("/login")
-    @Operation(summary = "Authenticate user credentials and receive session token")
+    @Operation(summary = "Authenticate user credentials and receive JWT access token")
     public ResponseEntity<LoginResponseDTO> login(@Valid @RequestBody LoginRequestDTO request) {
         LoginResponseDTO response = authService.login(request);
         if (!response.isSuccess()) {
@@ -33,7 +35,7 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    @Operation(summary = "Register a new user account")
+    @Operation(summary = "Register a new user account (assigned STORE_MANAGER role)")
     public ResponseEntity<LoginResponseDTO> register(@Valid @RequestBody RegisterRequestDTO request) {
         LoginResponseDTO response = authService.register(request);
         if (!response.isSuccess()) {
@@ -43,8 +45,22 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    @Operation(summary = "Fetch user profile details by identifier")
-    public ResponseEntity<User> getProfile(@RequestParam String identifier) {
-        return ResponseEntity.ok(authService.getUserByEmailOrUsername(identifier));
+    @Operation(summary = "Fetch authenticated user profile details")
+    public ResponseEntity<UserProfileDTO> getProfile(
+            @RequestParam(required = false) String identifier,
+            Authentication authentication) {
+        String lookup = (identifier != null && !identifier.isBlank())
+                ? identifier
+                : authentication.getName();
+        return ResponseEntity.ok(authService.getUserProfile(lookup));
+    }
+
+    @PatchMapping("/users/{id}/role")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Update a user's role (ADMIN only)")
+    public ResponseEntity<UserProfileDTO> updateRole(
+            @PathVariable Long id,
+            @Valid @RequestBody RoleUpdateRequestDTO request) {
+        return ResponseEntity.ok(authService.updateUserRole(id, request.getRole()));
     }
 }

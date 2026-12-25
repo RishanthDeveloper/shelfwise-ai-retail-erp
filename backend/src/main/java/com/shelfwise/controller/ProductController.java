@@ -15,7 +15,6 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/products")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @Tag(name = "Products", description = "Product inventory management")
 public class ProductController {
 

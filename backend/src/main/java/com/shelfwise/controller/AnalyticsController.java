@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/analytics")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @Tag(name = "Analytics", description = "Revenue, waste, and trend analytics")
 public class AnalyticsController {
 

@@ -13,7 +13,6 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/ai")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @Tag(name = "AI / ML", description = "AI-powered recommendation endpoints (DQN + XGBoost + Isolation Forest)")
 public class AIController {
 

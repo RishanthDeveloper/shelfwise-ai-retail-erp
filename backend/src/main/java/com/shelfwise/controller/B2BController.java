@@ -16,7 +16,6 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/b2b")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "*")
 @Tag(name = "B2B Orders", description = "Wholesale B2B order management")
 public class B2BController {
 
