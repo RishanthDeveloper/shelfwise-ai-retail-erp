@@ -38,8 +38,10 @@ This guide walks through deploying ShelfWise ERP across:
 2. In the [Render Dashboard](https://dashboard.render.com/), click **New → Blueprint** and select your repository (`render.yaml` is at the repo root).
 3. Render will create two Docker web services:
    - `shelfwise-ml` (rootDir: `ml-service`, health check: `/health`)
-   - `shelfwise-api` (rootDir: `backend`, health check: `/actuator/health`, `ML_SERVICE_URL` wired automatically from `shelfwise-ml`)
-4. Fill in the `sync: false` environment variables on Render:
+   - `shelfwise-api` (rootDir: `backend`, health check: `/actuator/health`)
+4. Open the `shelfwise-ml` service, copy its public URL (`https://shelfwise-ml-xxxx.onrender.com`), then in `shelfwise-api` -> Environment set `ML_SERVICE_URL` to that exact URL and save.
+   > **Note:** Render free services cannot use private networking, so the public `https` URL must be used.
+5. Fill in the remaining `sync: false` environment variables on Render:
    - On **`shelfwise-ml`**:
      - `ML_API_KEY`: a strong random shared secret (e.g. `openssl rand -hex 32`)
    - On **`shelfwise-api`**:
@@ -51,7 +53,7 @@ This guide walks through deploying ShelfWise ERP across:
      - `ML_API_KEY`: the **same** value set on `shelfwise-ml`
      - `CORS_ALLOWED_ORIGINS`: temporary placeholder until Vercel is linked (e.g. `http://localhost:5173`)
      - `APP_BASE_URL`: temporary placeholder until Vercel is linked (e.g. `http://localhost:5173`)
-5. Wait for both services to pass their health checks, and copy the `shelfwise-api` URL (e.g. `https://shelfwise-api-xxxx.onrender.com`).
+6. Wait for both services to pass their health checks, and copy the `shelfwise-api` URL (e.g. `https://shelfwise-api-xxxx.onrender.com`).
 
 ---
 
@@ -76,4 +78,4 @@ This guide walks through deploying ShelfWise ERP across:
 | First dashboard load takes 20–40s | Render free instance cold start | Expected on free tier; the UI shows *"Waking up the server…"* after 3s |
 | `403` / CORS error from Vercel | `CORS_ALLOWED_ORIGINS` mismatch | Set `CORS_ALLOWED_ORIGINS` to your exact Vercel URL (`https://...` without trailing slash) |
 | Emails not arriving in production | Using `onboarding@resend.dev` for external recipients | Verify a custom domain in Resend and update `MAIL_FROM` |
-| ML badge shows `fallback` | `shelfwise-ml` still waking up or `ML_API_KEY` mismatch | Verify `ML_API_KEY` matches on both services and check `shelfwise-ml` `/health` |
+| Backend shows ML fallback / ML badge not live | `ML_SERVICE_URL` is wrong or missing, or `ML_API_KEY` differs between the two services | Verify `ML_SERVICE_URL` is set to `shelfwise-ml`'s public `https` URL, `ML_API_KEY` matches on both services, and check `shelfwise-ml` `/health` |

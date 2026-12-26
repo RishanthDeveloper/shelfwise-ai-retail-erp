@@ -33,10 +33,13 @@ public class AIService {
      * a rule-based heuristic if the ML service is unavailable.
      */
     public AIRecommendResponseDTO recommend(AIRecommendRequestDTO request) {
+        String baseUrl = mlServiceUrl.endsWith("/")
+                ? mlServiceUrl.substring(0, mlServiceUrl.length() - 1)
+                : mlServiceUrl;
         try {
             return webClientBuilder.build()
                     .post()
-                    .uri(mlServiceUrl + "/recommend")
+                    .uri(baseUrl + "/recommend")
                     .headers(h -> {
                         if (mlApiKey != null && !mlApiKey.isBlank()) {
                             h.set("X-ML-API-Key", mlApiKey);

@@ -29,11 +29,14 @@ public class FraudService {
     private String mlApiKey;
 
     public FraudDetectResponseDTO detectFraud(FraudDetectRequestDTO request) {
+        String baseUrl = mlServiceUrl.endsWith("/")
+                ? mlServiceUrl.substring(0, mlServiceUrl.length() - 1)
+                : mlServiceUrl;
         FraudDetectResponseDTO response;
         try {
             response = webClientBuilder.build()
                     .post()
-                    .uri(mlServiceUrl + "/fraud/detect")
+                    .uri(baseUrl + "/fraud/detect")
                     .headers(h -> {
                         if (mlApiKey != null && !mlApiKey.isBlank()) {
                             h.set("X-ML-API-Key", mlApiKey);
